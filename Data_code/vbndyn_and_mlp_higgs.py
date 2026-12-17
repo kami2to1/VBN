@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 import argparse, gzip, io, math, os, shutil, time, urllib.request, zipfile
 import numpy as np
 import torch
