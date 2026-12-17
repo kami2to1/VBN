@@ -18,11 +18,11 @@ out    = g ⊙ V ⊙ b + bias
 
 The full form supports both **node-level (outer)** and **edge-level (inner)** gating:
 
-$$g_j=\phi\!\left(\mathrm{Cos}\!\left(n_1 V_{1,j}\odot\mathrm{Prod1}+e_{2,j},\; n_2 V_{2,j}\odot\mathrm{Prod2}+e_{4,j}\right)\right)$$
+$g_j=\phi\!\left(\mathrm{Cos}\!\left(n_1 V_{1,j}\odot\mathrm{Prod1}+e_{2,j},\; n_2 V_{2,j}\odot\mathrm{Prod2}+e_{4,j}\right)\right)$
 
-$$g_{\mathrm{in},i,j}=\phi\!\left(\mathrm{Cos}\!\left(n_3 c_{1,i,j}\odot\mathrm{Prod3}+e_{7,j},\; n_4 V_{3,j}\odot\mathrm{Prod4}+e_{9,j}\right)\right)$$
+$g_{\mathrm{in},i,j}=\phi\!\left(\mathrm{Cos}\!\left(n_3 c_{1,i,j}\odot\mathrm{Prod3}+e_{7,j},\; n_4 V_{3,j}\odot\mathrm{Prod4}+e_{9,j}\right)\right)$
 
-$$O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot e_{5,j,k},\qquad A_{j,k}^{(l)}=g_j\cdot O_{j,k}+\mathrm{bias}_{j,k}$$
+$O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot e_{5,j,k},\qquad A_{j,k}^{(l)}=g_j\cdot O_{j,k}+\mathrm{bias}_{j,k}$
 
 | Property           | Description                                                                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -31,32 +31,8 @@ $$O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot 
 | Gate wrapping      | `clamp(1+cos, 0, 1)` / `sin(π/4·cos + π/4)`                                                                                                   |
 | Readout            | Shared `1/√K` projection across all classes                                                                                                   |
 
----
 
-## Experimental Results
-
-### HIGGS Large-Scale Classification (10.5M train / 500K test, 4 seeds × 20 epochs)
-
-| Model                              | Params  | Accuracy            | AUC                 | Prob. R²            |
-| ---------------------------------- | ------- | ------------------- | ------------------- | ------------------- |
-| **VBN**                            | 163,852 | **0.7884 ± 0.0006** | **0.8740 ± 0.0008** | **0.4212 ± 0.0017** |
-| MLP-GELU (param-matched)           | 164,549 | 0.7792 ± 0.0004     | 0.8643 ± 0.0003     | 0.3989 ± 0.0005     |
-| **VBNDyn** (+W₂ reference pathway) | 299,928 | **0.7910 ± 0.0023** | **0.8766 ± 0.0023** | **0.4275 ± 0.0055** |
-
-- VBN vs MLP-GELU: paired t-test on accuracy gives **t = 27.4, p = 1.1×10⁻⁴**; VBN wins on all four seeds
-- VBNDyn vs param-matched MLP (299,299): accuracy advantage **+1.10 points** (t = 11.4, p = 1.5×10⁻³)
-
-### Parameter Efficiency (Identity Reconstruction)
-
-Per-layer parameter count can be as low as **2d** (or **4d** for faster search), versus **d²** for a conventional fully connected layer. With `N·K = d`, test accuracy reaches 96%.
-
-### Depth Scaling
-
-On sinusoidal targets, fitting quality improves continuously from 2 to 128 layers, with **no fitting plateau** observed.
-
-### 1D Function Fitting
-
-VBN-family models outperform MLP baselines and approach KAN and SIREN.
+## Implementation
 
 Minimal implementation:
 
@@ -67,6 +43,7 @@ class VBNDynLayer(nn.Module):
         V2 = torch.einsum("bik,ji->bjk", A, self.W2) + self.b2.view(1, -1, 1)
         cos = F.cosine_similarity(V + self.e1, self.wp * V2 + self.e2, dim=2)
         return torch.clamp(1.0 + cos, 0.0, 1.0).unsqueeze(2) * V * self.b + self.bias
+
 ```
 
-Dependencies: `torch`, `numpy`, `scikit-learn`; data at `data_uci/higgs_full_{train,test}.npz`.
+---
