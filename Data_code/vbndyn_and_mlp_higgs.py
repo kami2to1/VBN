@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 import argparse, math, os, time
 import numpy as np
 import torch
