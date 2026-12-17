@@ -1,129 +1,135 @@
-<div align="center">
-
 # Vector Basis Networks (VBN)
 
-**A new neural architecture that takes directional similarity as the source of nonlinearity**
+> Each node state is represented as a **K-dimensional vector**, and nonlinearity is produced by the **cosine similarity** between learned projections — decoupling directional pattern selection from magnitude scaling.
 
-![status](https://img.shields.io/badge/status-research-blue)
-
-![paradigm](https://img.shields.io/badge/paradigm-vector--valued%20gating-8a2be2)
-
-![tasks](https://img.shields.io/badge/tasks-function%20fitting%20%7C%20tabular%20classification-green)
-
-</div>
+Element-wise activations (ReLU, GELU, etc.) adjust magnitude locally based on a node's current state, which makes it hard to explicitly exploit the **directional relationships** among multi-dimensional features. VBN derives its gate from the similarity between two learned projections (a value pathway and a reference pathway), turning the output objective into a constraint on the relative relation between vectors.
 
 ---
 
-## Introduction
+## Core Mechanism
 
-**Vector Basis Networks (VBN)** represent the state of each node as a K-dimensional vector and introduce nonlinearity through the **cosine similarity** between learned spatial projections. The method separates directional pattern selection from magnitude scaling.
+```
+V      = A·W₁                              value pathway (A: (B, N_in, K))
+p₁     = V + e₁
+p₂     = wp·(A·W₂) + e₂                     reference pathway
+g      = clamp(1 + cos(p₁, p₂), 0, 1)       node-level gate (per-node scalar)
+out    = g ⊙ V ⊙ b + bias
+```
 
-Whereas element-wise activations mainly perform local magnitude adjustment based on a node's current state and struggle to explicitly exploit directional relationships among multi-dimensional features, VBN generates nonlinear gating from the similarity between learned projections of different feature trajectories. It turns the output objective into a constraint on relative relationships between vectors, so that representations satisfying the objective correspond to a richer feasible set of states, and jointly learns direction selection and magnitude propagation in a shared vector space.
+The full form supports both **node-level (outer)** and **edge-level (inner)** gating:
 
-### Design Motivation
+$g_j=\phi\!\left(\mathrm{Cos}\!\left(n_1 V_{1,j}\odot\mathrm{Prod1}+e_{2,j},\; n_2 V_{2,j}\odot\mathrm{Prod2}+e_{4,j}\right)\right)$
 
-In MLPs, KANs, and similar structures, scalar activations or fixed vector updates often couple state magnitude with nonlinear response, limiting a node's ability to express directional information. VBN keeps weighted input aggregation but grounds nonlinearity in directional consistency between different projections: at initialization, matching pathways make the layer approximately linear; training then gradually separates the pathways' projections and produces input-dependent similarity. For each node, the angular relation between its learned reference direction and the input direction acts like a pattern label, and the discrepancy between the actual and reference projections determines the activation strength. In this way, the output objective becomes a constraint on vector combinations and relative relations rather than a purely static mapped state.
+$g_{\mathrm{in},i,j}=\phi\!\left(\mathrm{Cos}\!\left(n_3 c_{1,i,j}\odot\mathrm{Prod3}+e_{7,j},\; n_4 V_{3,j}\odot\mathrm{Prod4}+e_{9,j}\right)\right)$
 
-## Key Features
+$O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot e_{5,j,k},\qquad A_{j,k}^{(l)}=g_j\cdot O_{j,k}+\mathrm{bias}_{j,k}$
 
-- **Vector-valued states**: each node maintains a K-dimensional vector, allowing richer directional structure and interpretable information.
-- **Cosine gating**: nonlinearity comes not from fixed activations but from whether two pathways' projections agree in direction.
-- **Dual-granularity gating**: the outer (node-level) gate yields one scalar per output node; the inner (edge-level) gate assigns an independent gate to every connection. They can be enabled separately or combined.
-- **Decoupled direction and magnitude**: cosine similarity is invariant to positive scaling, i.e., $\cos(u\cdot|a|, v)=\cos(u, v)$. The gate decides only whether directions match; pathway magnitudes decide how much is propagated.
-- **Adjustable capacity**: the number of nodes N sets how many states exist, while the spatial dimension K sets each state's directional freedom. The two are complementary rather than fully interchangeable.
-- **Trainable at extreme depth**: without residual connections, normalization, or specialized stabilization techniques, a 128-layer VBN still reliably fits high-frequency sinusoidal targets.
+| Property           | Description                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node-level weights | `W` has shape `(N_out, N_in)`; the K dimensions share one scalar weight (unlike a plain FC layer of shape `(N_out·K, N_in·K)`)                |
+| Initialization     | `W₁ ~ N(0, 1/√(eg2·c_in))`, where `eg2 = E[g²]` is an analytic estimate. With `W₂ = W₁` copy, initial `cos ≡ 1` and the gate is identically 1 |
+| Gate wrapping      | `clamp(1+cos, 0, 1)` / `sin(π/4·cos + π/4)`                                                                                                   |
+| Readout            | Shared `1/√K` projection across all classes                                                                                                   |
 
-## Method Overview
-
-Cosine similarity is defined as:
-
-$$
-\operatorname{Cos}(u,v)=\frac{\langle u,v\rangle}{\|u\|\,\|v\|}=\frac{\sum_{k=1}^{K}u_kv_k}{\sqrt{\sum_{k=1}^{K}u_k^2}\sqrt{\sum_{k=1}^{K}v_k^2}},\quad u,v\in\mathbb{R}^{K}
-$$
-
-Its range is $[-1,1]$. Propagation through a single hidden layer consists of five steps:
-
-1. **Input encoding**: assign each input node a K-dimensional state $A^{(0)}_{i,k}=x_i\cdot r_{i,k}$, where $r$ is a fixed, non-trainable random direction matrix.
-2. **Edge-level expansion**: three pathways with different weights $W_1,W_2,W_3$ project the input state into a K-dimensional state $c_1,c_2,c_3$ for every connection $(i\to j)$.
-3. **Node aggregation**: sum over input nodes to obtain $V_1,V_2,V_3$.
-4. **Outer gating**: compare the two aggregated pathways to produce a scalar gate for each output node:
-   $$
-   g_j=\varphi\big(\operatorname{Cos}(n_1 V_1\odot \mathrm{Prod}_1+e_2,\; n_2 V_2\odot \mathrm{Prod}_2+e_4)\big)
-   $$
-5. **Inner gating and output**: compare each edge's own $c_1$ with the aggregated reference $V_3$ to obtain an edge-level gate:
-   $$
-   g^{\text{in}}_{i,j}=\varphi\big(\operatorname{Cos}(n_3 c_1\odot \mathrm{Prod}_3+e_7,\; n_4 V_3\odot \mathrm{Prod}_4+e_9)\big)
-   $$
-   then produce the output via weighted summation and outer gating:
-   $$
-   O_{j,k}=\sum_i g^{\text{in}}_{i,j}\cdot c_{1,i,j,k}\cdot e_{5,j,k},\qquad A^{(l)}_{j,k}=g_j\cdot O_{j,k}+\mathrm{bias}_{j,k}
-   $$
-
-The gate function supports two forms, **clamped** $\min(\max(P_{\cos}+1,0),1)$ and **sinusoidal** $\sin(\frac{\pi}{4}P_{\cos}+\frac{\pi}{4})$; both map $P_{\cos}\in[-1,1]$ monotonically onto $[0,1]$. The gate remains differentiable, so gradients can pass through it to the linear information pathway, letting signals exhibit different activation states across regions.
-
-### Variants and Configurations
-
-| Variant | Description |
-| --- | --- |
-| **VBN** | Neither pathway contains input-dependent projections; only static weights are kept, making it the lightest structure |
-| **VBNDyn** | Introduces dynamic projections; the outer reference pathway varies with the input |
-| **VBNDyn-1** | $W_2,W_3$ have shape $(n,P,m)$, sharing projections across $P$ parallel branches |
-
-- **Gating granularity**: outer only (node-level), inner only (edge-level), or hybrid gating.
-- **Readout modes**: mean projection, fully-connected projection, or fully-connected hidden-layer projection (with independent or shared parameters).
-
-## Complexity
-
-Let a single layer have input dimension $n$, output dimension $m$, and spatial dimension $k$:
-
-| Variant | Time complexity | Space complexity |
-| --- | --- | --- |
-| VBNDyn | $O(cnmk+3km+c_2km)$ | $O(2nm+m+2km)$ |
-| VBN | $O(nmk+3km+c_2km)$ | $O(nm+2km+mk)$ |
-| VBNDyn-1 | $O(nmk+npk+mpk+3km+c_2km)$ | $O(nm+np+mp+2km)$ |
-
-With edge gating enabled, the time cost increases by an additional $nmk+km$ for VBNDyn and $km$ for VBN. Edge gating is the main edge-level overhead; using node gating only avoids part of that cost.
-
-## Gradient Perspective
-
-Let node $i$ have expected state $a_i$ in K-dimensional space, loss $\mathcal{L}$, gradient $g_i=\nabla_{a_i}\mathcal{L}$, and learning rate $\eta_i>0$; then its state displacement after one update is $\delta_i=-\eta_i g_i$. Denote the post-update directional similarity between nodes $i$ and $j$ by $s_{ij}(\delta_i,\delta_j)$. For small displacements, the first-order expansion of the similarity change $\Delta s_{ij}=s_{ij}(\delta_i,\delta_j)-s_{ij}(0,0)$ is
-
-$$
-\Delta s_{ij}=-\eta_i u_{ij}^{\top}g_i-\eta_j v_{ij}^{\top}g_j+O\big(\eta_i^2\|g_i\|^2+\eta_j^2\|g_j\|^2\big)
-$$
-
-where $u_{ij}$ and $v_{ij}$ are the gradients of cosine similarity with respect to $a_i$ and $a_j$, respectively. Notably, when all nodes share the same gradient and learning rate, the relative displacement $a_i'-a_j'$ of a node pair stays unchanged, but the coefficient $u_{ij}+v_{ij}$ depends on the pair's specific positions, so different node pairs still experience different changes in cosine similarity. In other words, even under a common gradient signal, the gating geometry adapts per node, which enables VBN to learn dynamic representations.
-
-## Training and Initialization
-
-- All experiments use AdamW except the full HIGGS experiment, which uses Adam. Synthetic tasks mostly use a learning rate of $10^{-3}$; depth experiments use $10^{-4}$ with cosine annealing down to 1% of the initial value.
-- Weights are scaled by gating variance ratios: using standard normal random inputs, measure the variance ratios before and after gating, $e_{g1}$ and $e_{g2}$, set $\mathrm{std}=1/\sqrt{c_{in}\cdot e_{g1}\cdot e_{g2}}$, and reset that layer's weights. This procedure is repeated three times ($e_g$ depends on the weights, and the weights depend on $e_g$).
-- $W_2$ and $W_3$ are initialized identically to $W_1$; gating biases $e_2,e_4,e_7,e_9$ start at 0; channel scales $\mathrm{Prod}_1\text{–}\mathrm{Prod}_4$ and $e_5$ start at 1; the readout head is a single $1/K$ vector shared by all classes.
-- The 128-layer experiments use $N=32$, $K=4$ without residual connections, normalization, or specialized stabilization; $\sin(20x)$ and $\sin(30x)$ are each trained for 1000 epochs with four random seeds.
+---
 
 ## Experimental Results
 
-| Task | Setting | Main result |
-| --- | --- | --- |
-| Identity reconstruction | $d\in\{128,256,512\}$ | With sufficient channels and extended training, $R^2\to 1$; parameters per layer can be as low as about $2d$, far below the $d^2$ of a fully-connected layer |
-| 1D function fitting | $\sin(20x)$, $\sin(30x)$ | Outperforms MLP baselines and approaches KAN and SIREN; performance keeps improving as VBN depth grows to 128 layers |
-| Ultra-deep fitting | $L=128$, $N=32$, $K=4$ | Test $R^2=0.9999979$ on $\sin(20x)$ and $0.9999908$ on $\sin(30x)$, with no performance collapse |
-| HIGGS classification | 10.5M train / 500k test, 28 features | VBN accuracy 0.7884, AUC 0.8740, $R^2$ 0.4212; VBNDyn reaches 0.7910 / 0.8766 / 0.4275 |
-| State visualization | 4-layer VBNDyn fitting $\sin(xy)$ | Under variance-matching regularization, $R^2=0.999919$, with pre/post-gating variance differences all below 0.013 |
+### HIGGS Large-Scale Classification (10.5M train / 500K test, 4 seeds × 20 epochs)
 
-On HIGGS, VBN with 163,852 parameters outperforms the parameter-matched MLP-GELU baseline (164,549 parameters; accuracy 0.7792, AUC 0.8643, $R^2$ 0.3989) across all metrics, leading on all three metrics under all four random seeds (paired t-test on accuracy: $t=27.4$, $p=1.1\times 10^{-4}$).
+| Model                              | Params  | Accuracy            | AUC                 | Prob. R²            |
+| ---------------------------------- | ------- | ------------------- | ------------------- | ------------------- |
+| **VBN**                            | 163,852 | **0.7884 ± 0.0006** | **0.8740 ± 0.0008** | **0.4212 ± 0.0017** |
+| MLP-GELU (param-matched)           | 164,549 | 0.7792 ± 0.0004     | 0.8643 ± 0.0003     | 0.3989 ± 0.0005     |
+| **VBNDyn** (+W₂ reference pathway) | 299,928 | **0.7910 ± 0.0023** | **0.8766 ± 0.0023** | **0.4275 ± 0.0055** |
 
-## References
+- VBN vs MLP-GELU: paired t-test on accuracy gives **t = 27.4, p = 1.1×10⁻⁴**; VBN wins on all four seeds
+- VBNDyn vs param-matched MLP (299,299): accuracy advantage **+1.10 points** (t = 11.4, p = 1.5×10⁻³)
 
-1. Rumelhart et al. Learning representations by back-propagating errors. *Nature*, 1986.
-2. Liu et al. KAN: Kolmogorov–Arnold Networks. *ICLR*, 2025.
-3. Dauphin et al. Language modeling with gated convolutional networks. *ICML*, 2017.
-4. Sabour et al. Dynamic routing between capsules. *NeurIPS*, 2017.
-5. Deng et al. Vector Neurons: A general framework for SO(3)-equivariant networks. *ICCV*, 2021.
-6. Sitzmann et al. Implicit neural representations with periodic activation functions. *NeurIPS*, 2020.
-7. Kingma & Ba. Adam: A method for stochastic optimization. *ICLR*, 2015.
-8. Loshchilov & Hutter. Decoupled weight decay regularization. *ICLR*, 2019.
+![HIGGS comparison](figures_sync_v2/image11.png)
+
+### Parameter Efficiency (Identity Reconstruction)
+
+Per-layer parameter count can be as low as **2d** (or **4d** for faster search), versus **d²** for a conventional fully connected layer. With `N·K = d`, test accuracy reaches 96%.
+
+![Representation capacity](figures_sync_v2/image1.png)
+
+### Depth Scaling
+
+On sinusoidal targets, fitting quality improves continuously from 2 to 128 layers, with **no fitting plateau** observed.
+
+![Depth ablation](figures_sync_v2/image9.png)
+
+### 1D Function Fitting
+
+VBN-family models outperform MLP baselines and approach KAN and SIREN.
+
+![Function fitting comparison](figures_sync_v2/image10.png)
+
+### Shallow Small-K Approaching Deep Large-K (single seed, full data, 30 epochs)
+
+| Model                        | Params      | Accuracy     | AUC          | Brier        |
+| ---------------------------- | ----------- | ------------ | ------------ | ------------ |
+| **VBNDyn 128×6, K=4, W1=W2** | **147,776** | **79.6634%** | **0.882158** | **0.139256** |
+| MLP 256×6 (He init)          | 336,898     | 79.2532%     | 0.877730     | 0.141910     |
+
+VBNDyn surpasses the MLP with **44% of the parameters** (+0.34 accuracy points, +0.0040 AUC). The MLP baseline must use He initialization — PyTorch's default `kaiming_uniform_(a=√5)` is derived for linear activations and is 2.45× too small for ReLU (per-layer variance gain 1/6, decaying to 2.1×10⁻⁵ over 6 layers).
+
+![MLP vs VBNDyn training curves](figures_sync_v2/image17_mlp_vs_vbndyn.png)
 
 ---
 
-<div align="center"><sub>VBN · Direction decides activation, magnitude decides strength</sub></div>
+## Quick Start
+
+```bash
+# Self-contained minimal reproduction (no external model files)
+python repro_mlp_vs_vbndyn.py --epochs 2 --n_train 300000   # 11-second sanity check
+python repro_mlp_vs_vbndyn.py                               # full 10.5M, 30 epochs
+```
+
+Minimal implementation:
+
+```python
+class VBNDynLayer(nn.Module):
+    def forward(self, A):                                  # A: (B, N_in, K)
+        V  = torch.einsum("bik,ji->bjk", A, self.W1) + self.b1.view(1, -1, 1)
+        V2 = torch.einsum("bik,ji->bjk", A, self.W2) + self.b2.view(1, -1, 1)
+        cos = F.cosine_similarity(V + self.e1, self.wp * V2 + self.e2, dim=2)
+        return torch.clamp(1.0 + cos, 0.0, 1.0).unsqueeze(2) * V * self.b + self.bias
+```
+
+Dependencies: `torch`, `numpy`, `scikit-learn`; data at `data_uci/higgs_full_{train,test}.npz`.
+
+---
+
+## Repository Structure
+
+```
+├── vbndyn.py                  # VBNDyn module (vbn / vbndyn / vbndyn1 variants)
+├── repro_mlp_vs_vbndyn.py     # Minimal MLP vs VBNDyn reproduction
+├── vbn_variant_cmp.py         # Gating-form comparison (VBNDyn / pure VBN / GLU / dot / K1 / knm)
+├── mlp_higgs.py               # MLP baseline (--init default|he)
+├── higgs_ckpt.py              # HIGGS training (--w2_same / --calib / --n_train)
+├── eval_vbndyn_auc.py         # Full-test-set metric evaluation
+├── polished_draft.md          # Paper manuscript
+└── figures_sync_v2/           # Paper figures (17 images)
+```
+
+---
+
+## Variants
+
+| Variant       | Description                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **VBN**       | No W₂; the reference pathway degenerates to a static bias `e₄` (note `e₄` must not be all-zero, otherwise `cos(p₁,0)=0` makes the gate identically 1) |
+| **VBNDyn**    | W₁ value pathway + W₂ reference pathway                                                                                                               |
+| Gate wrapping | `clamp` / `sin` (sin is differentiable everywhere; clamp has a dead zone for cos ≤ −1)                                                                |
+| Granularity   | `outer` node-level / `inner` edge-level / `both` hybrid                                                                                               |
+
+---
+
+
+
+---
+
+*[中文版 README](README_zh.md)*
