@@ -31,6 +31,7 @@ $O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot e
 | Gate wrapping      | `clamp(1+cos, 0, 1)` / `sin(π/4·cos + π/4)`                                                                                                   |
 | Readout            | Shared `1/√K` projection across all classes                                                                                                   |
 
+---
 
 ## Implementation
 
@@ -43,7 +44,36 @@ class VBNDynLayer(nn.Module):
         V2 = torch.einsum("bik,ji->bjk", A, self.W2) + self.b2.view(1, -1, 1)
         cos = F.cosine_similarity(V + self.e1, self.wp * V2 + self.e2, dim=2)
         return torch.clamp(1.0 + cos, 0.0, 1.0).unsqueeze(2) * V * self.b + self.bias
-
 ```
 
 ---
+
+## Notation
+
+| Symbol                            | Meaning                                                  | Shape                                                               |
+| --------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------- |
+| $N$                               | Nodes per layer (node dimension)                         | scalar                                                              |
+| $K$                               | Spatial dimension of each node state                     | scalar                                                              |
+| $L$                               | Number of hidden layers                                  | scalar                                                              |
+| $A$                               | Node state tensor                                        | $(B, N_{\mathrm{in}}, K)$                                           |
+| $W_{1}$                           | Weight matrix of the value pathway                       | $(N_{\mathrm{out}}, N_{\mathrm{in}})$                               |
+| $W_{2}$                           | Projection matrix of the outer gate bypass               | $(N_{\mathrm{out}}, N_{\mathrm{in}})$                               |
+| $W_{3}$                           | Projection matrix of the inner gate bypass               | $(N_{\mathrm{out}}, N_{\mathrm{in}})$                               |
+| $V$                               | Linear state $V = A W_{1}$                               | $(B, N_{\mathrm{out}}, K)$                                          |
+| $c_{1,i,j}$                       | Edge-level projection (input node $i$ → output node $j$) | $(K,)$                                                              |
+| $O$                               | State after inner-gate reduction                         | $(B, N_{\mathrm{out}}, K)$                                          |
+| $p_{1}, p_{2}$                    | States of the two outer gate pathways                    | $(B, N_{\mathrm{out}}, K)$                                          |
+| $g$                               | Gate value, reduced along $K$                            | $(B, N_{\mathrm{out}})$ or $(B, N_{\mathrm{in}}, N_{\mathrm{out}})$ |
+| $\phi(\cdot)$                     | Gate wrapping: clamp / sin / RBF                         | —                                                                   |
+| $\cos(u,v)$                       | Cosine similarity                                        | scalar                                                              |
+| $\mathrm{eg2}$                    | Analytic estimate of the gate second moment $E[g^{2}]$   | scalar                                                              |
+| $wp$                              | Reference-pathway scaling (default 0.1)                  | scalar                                                              |
+| $\mathrm{Prod1}$–$\mathrm{Prod4}$ | Per-channel scaling of the four pathways                 | $(K,)$                                                              |
+| $n_{1}$–$n_{4}$                   | Magnitude coefficients of the four pathways              | scalar                                                              |
+| $e_{2}, e_{4}$                    | Biases of the two outer pathways                         | $(N_{\mathrm{out}}, K)$                                             |
+| $e_{7}, e_{9}$                    | Biases of the two inner pathways                         | $(N_{\mathrm{out}}, K)$                                             |
+| $e_{5}$                           | Scaling of the inner output contribution                 | $(N_{\mathrm{out}}, K)$                                             |
+| $b$                               | Per-channel scaling                                      | $(K,)$                                                              |
+| $\mathrm{bias}$                   | Output bias                                              | $(N_{\mathrm{out}}, K)$                                             |
+
+**Note.** The gate is computed from the directional similarity of the two pathways and reduced along $K$ to a node-level scalar. The gate therefore acts on *nodes*, not on individual spatial dimensions.
