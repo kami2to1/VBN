@@ -2,6 +2,10 @@
 
 > Each node state is represented as a **K-dimensional vector**, and nonlinearity is produced by the **cosine similarity** between learned projections — decoupling directional pattern selection from magnitude scaling.
 
+Element-wise activations (ReLU, GELU, etc.) adjust magnitude locally based on a node's current state, which makes it hard to explicitly exploit the **directional relationships** among multi-dimensional features. VBN derives its gate from the similarity between two learned projections (a value pathway and a reference pathway), turning the output # Vector Basis Networks (VBN)
+
+> Each node state is represented as a **K-dimensional vector**, and nonlinearity is produced by the **cosine similarity** between learned projections — decoupling directional pattern selection from magnitude scaling.
+
 Element-wise activations (ReLU, GELU, etc.) adjust magnitude locally based on a node's current state, which makes it hard to explicitly exploit the **directional relationships** among multi-dimensional features. VBN derives its gate from the similarity between two learned projections (a value pathway and a reference pathway), turning the output objective into a constraint on the relative relation between vectors.
 
 ---
