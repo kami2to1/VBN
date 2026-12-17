@@ -58,15 +58,6 @@ On sinusoidal targets, fitting quality improves continuously from 2 to 128 layer
 
 VBN-family models outperform MLP baselines and approach KAN and SIREN.
 
-### Shallow Small-K Approaching Deep Large-K (single seed, full data, 30 epochs)
-
-| Model                        | Params      | Accuracy     | AUC          | Brier        |
-| ---------------------------- | ----------- | ------------ | ------------ | ------------ |
-| **VBNDyn 128×6, K=4, W1=W2** | **147,776** | **79.6634%** | **0.882158** | **0.139256** |
-| MLP 256×6 (He init)          | 336,898     | 79.2532%     | 0.877730     | 0.141910     |
-
-VBNDyn surpasses the MLP with **44% of the parameters** (+0.34 accuracy points, +0.0040 AUC). The MLP baseline must use He initialization — PyTorch's default `kaiming_uniform_(a=√5)` is derived for linear activations and is 2.45× too small for ReLU (per-layer variance gain 1/6, decaying to 2.1×10⁻⁵ over 6 layers).
-
 Minimal implementation:
 
 ```python
