@@ -8,30 +8,21 @@ Element-wise activations (ReLU, GELU, etc.) adjust magnitude locally based on a 
 
 ## Core Mechanism
 
-$$
-\begin{aligned}
-V &= A \cdot W_1 && \text{value pathway } (A: (B, N_{\mathrm{in}}, K)) \\
-p_1 &= V + e_1 \\
-p_2 &= wp \cdot (A \cdot W_2) + e_2 && \text{reference pathway} \\
-g &= \mathrm{clamp}(1 + \cos(p_1, p_2),\, 0,\, 1) && \text{node-level gate (per-node scalar)} \\
-\mathrm{out} &= g \odot V \odot b + \mathrm{bias}
-\end{aligned}
-$$
+```
+V      = A·W₁                              value pathway (A: (B, N_in, K))
+p₁     = V + e₁
+p₂     = wp·(A·W₂) + e₂                     reference pathway
+g      = clamp(1 + cos(p₁, p₂), 0, 1)       node-level gate (per-node scalar)
+out    = g ⊙ V ⊙ b + bias
+```
 
 The full form supports both **node-level (outer)** and **edge-level (inner)** gating:
 
-$$
-g_j = \phi\!\left(\mathrm{Cos}\!\left(n_1 V_{1,j}\odot \mathrm{Prod1} + e_{2,j},\; n_2 V_{2,j}\odot \mathrm{Prod2} + e_{4,j}\right)\right)
-$$
+$g_j=\phi\!\left(\mathrm{Cos}\!\left(n_1 V_{1,j}\odot\mathrm{Prod1}+e_{2,j},\; n_2 V_{2,j}\odot\mathrm{Prod2}+e_{4,j}\right)\right)$
 
-$$
-g_{\mathrm{in},i,j} = \phi\!\left(\mathrm{Cos}\!\left(n_3 c_{1,i,j}\odot \mathrm{Prod3} + e_{7,j},\; n_4 V_{3,j}\odot \mathrm{Prod4} + e_{9,j}\right)\right)
-$$
+$g_{\mathrm{in},i,j}=\phi\!\left(\mathrm{Cos}\!\left(n_3 c_{1,i,j}\odot\mathrm{Prod3}+e_{7,j},\; n_4 V_{3,j}\odot\mathrm{Prod4}+e_{9,j}\right)\right)$
 
-$$
-O_{j,k} = \sum_{i=1}^{N_{\mathrm{in}}} g_{\mathrm{in},i,j} \cdot c_{1,i,j,k} \cdot e_{5,j,k}, \qquad
-A_{j,k}^{(l)} = g_j \cdot O_{j,k} + \mathrm{bias}_{j,k}
-$$
+$O_{j,k}=\sum_{i=1}^{N_{\mathrm{in}}}g_{\mathrm{in},i,j}\cdot c_{1,i,j,k}\cdot e_{5,j,k},\qquad A_{j,k}^{(l)}=g_j\cdot O_{j,k}+\mathrm{bias}_{j,k}$
 
 | Property           | Description                                                                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
